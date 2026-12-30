@@ -1,0 +1,79 @@
+{
+  "name": "Head Club – Court booking (voice agent tool)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "tennis-booking",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "b0000000-0000-4000-8000-000000000001",
+      "name": "Booking request (webhook)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "7d3c2a10-5e4f-4b6a-9c11-tennisbooking01"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Tennis court booking engine (demo). Stores bookings in workflow static data.\nconst store = $getWorkflowStaticData('global');\nif (!store.bookings) {\n  // Seed a few bookings so the demo shows a \"full slot\" case\n  store.bookings = [\n    { id: 'HC-1001', court: 'Court 1', date: null, weekdaySeed: 6, time: '10:00', name: 'Rui' },\n    { id: 'HC-1002', court: 'Court 2', date: null, weekdaySeed: 6, time: '10:00', name: 'Ana' },\n  ];\n  store.seq = 1002;\n}\n\nconst COURTS = ['Court 1', 'Court 2'];\nconst OPEN = 8, CLOSE = 22; // 1-hour slots from 08:00 to 21:00\n\nconst WEEKDAYS = {\n  domingo: 0, sunday: 0, segunda: 1, 'segunda-feira': 1, monday: 1, terca: 2, 'terça': 2, 'terça-feira': 2, 'terca-feira': 2, tuesday: 2,\n  quarta: 3, 'quarta-feira': 3, wednesday: 3, quinta: 4, 'quinta-feira': 4, thursday: 4, sexta: 5, 'sexta-feira': 5, friday: 5,\n  sabado: 6, 'sábado': 6, saturday: 6,\n};\n\nconst today = new Date();\ntoday.setUTCHours(0, 0, 0, 0);\nconst iso = (d) => d.toISOString().slice(0, 10);\nconst nextWeekday = (wd) => {\n  const d = new Date(today);\n  let diff = (wd - d.getUTCDay() + 7) % 7;\n  if (diff === 0) diff = 7;\n  d.setUTCDate(d.getUTCDate() + diff);\n  return iso(d);\n};\n\n// Resolve seeded bookings to the coming Saturday\nfor (const b of store.bookings) if (!b.date && b.weekdaySeed !== undefined) b.date = nextWeekday(b.weekdaySeed);\n\nfunction parseDate(raw) {\n  if (!raw) return null;\n  const s = String(raw).trim().toLowerCase();\n  if (/^\\d{4}-\\d{2}-\\d{2}$/.test(s)) return s;\n  if (s === 'hoje' || s === 'today') return iso(today);\n  if (s === 'amanhã' || s === 'amanha' || s === 'tomorrow') { const d = new Date(today); d.setUTCDate(d.getUTCDate() + 1); return iso(d); }\n  if (WEEKDAYS[s] !== undefined) return nextWeekday(WEEKDAYS[s]);\n  const t = Date.parse(s);\n  return isNaN(t) ? null : iso(new Date(t));\n}\n\nfunction parseTime(raw) {\n  if (!raw) return null;\n  const m = String(raw).trim().toLowerCase().match(/^(\\d{1,2})(?:[:h](\\d{2}))?/);\n  if (!m) return null;\n  const h = Number(m[1]);\n  if (h < OPEN || h >= CLOSE) return null;\n  return `${String(h).padStart(2, '0')}:00`;\n}\n\nconst freeCourts = (date, time) => COURTS.filter((c) => !store.bookings.some((b) => b.date === date && b.time === time && b.court === c));\n\nconst body = $input.first().json.body ?? $input.first().json;\nconst action = String(body.action || 'book').toLowerCase();\nconst date = parseDate(body.date);\nconst time = parseTime(body.time);\nconst name = (body.name || '').toString().trim();\n\nif (!date) return [{ json: { ok: false, message: 'I could not understand the date. Ask the caller for a day of the week or a date.' } }];\nif (!time) return [{ json: { ok: false, message: `The club is open from ${OPEN}:00 to ${CLOSE}:00. Ask the caller for a time in that range.` } }];\n\nconst free = freeCourts(date, time);\n\nif (free.length === 0) {\n  const h = Number(time.slice(0, 2));\n  const alternatives = [];\n  for (const delta of [1, -1, 2, -2, 3]) {\n    const hh = h + delta;\n    if (hh < OPEN || hh >= CLOSE) continue;\n    const t = `${String(hh).padStart(2, '0')}:00`;\n    if (freeCourts(date, t).length) alternatives.push(t);\n    if (alternatives.length === 3) break;\n  }\n  return [{ json: { ok: false, available: false, date, time, alternatives, message: `No courts free on ${date} at ${time}. Offer these times instead: ${alternatives.join(', ')}.` } }];\n}\n\nif (action === 'check') {\n  return [{ json: { ok: true, available: true, date, time, free_courts: free, message: `${free.length} court(s) free on ${date} at ${time}.` } }];\n}\n\nif (!name) return [{ json: { ok: false, message: \"Ask for the caller's name before booking.\" } }];\n\nstore.seq = (store.seq || 1000) + 1;\nconst booking = { id: `HC-${store.seq}`, court: free[0], date, time, name, players: Number(body.players) || 2, created_at: new Date().toISOString() };\nstore.bookings.push(booking);\n\nreturn [{ json: { ok: true, booked: true, ...booking, message: `Booked ${booking.court} for ${name} on ${date} at ${time}. Reference ${booking.id}.` } }];\n"
+      },
+      "id": "b0000000-0000-4000-8000-000000000002",
+      "name": "Check availability & book",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "b0000000-0000-4000-8000-000000000003",
+      "name": "Reply to voice agent",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        520,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Booking request (webhook)": {
+      "main": [
+        [
+          {
+            "node": "Check availability & book",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check availability & book": {
+      "main": [
+        [
+          {
+            "node": "Reply to voice agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}
